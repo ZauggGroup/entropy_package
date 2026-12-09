@@ -98,6 +98,26 @@ pdf_page_count <- function(path) {
 }
 
 
+test_that("mean neighbour distance ignores the focal cell", {
+  embedding <- matrix(
+    c(0, 0, 1, 0, 0, 2, 3, 0),
+    ncol = 2L, byrow = TRUE,
+    dimnames = list(paste0("cell", 1:4), c("x", "y"))
+  )
+  without_self <- list(
+    c(2L, 3L), c(1L, 4L), c(1L, 4L), c(2L, 3L)
+  )
+  with_self <- lapply(seq_along(without_self), function(index) {
+    c(index, without_self[[index]])
+  })
+
+  expect_equal(
+    Entropy:::.entropy_depth_mean_distance(embedding, with_self),
+    Entropy:::.entropy_depth_mean_distance(embedding, without_self)
+  )
+})
+
+
 test_that("a depth-driven fixture chooses an interior quantile", {
   skip_if_not_installed("Seurat")
   run <- run_mock_depth_select("correct")

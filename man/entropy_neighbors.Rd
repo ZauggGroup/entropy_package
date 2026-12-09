@@ -21,7 +21,8 @@ entropy_neighbors(
 or a Seurat `Neighbor` object. If `NULL`, the graph is computed from
 `reduction`. Positions must be distinct finite integers.}
 
-\item{k}{Integer, at least 11. Number of non-self neighbours per cell.}
+\item{k}{Integer, at least 11. Total cells per neighbourhood, including the
+focal cell.}
 
 \item{reduction}{Name of an existing reduction. If `NULL`,
 `pca_<neighbor_assay>` is used. The reduction must already exist, this
@@ -46,5 +47,6 @@ graph must exist in more than one place: saved to disk, reused by a second
 script, or handed to a depth sweep so every run sees an identical graph.
 }
 \details{
-Neighbours never include the cell itself. `k` means `k` other cells.
+Every neighbourhood includes the focal cell. `k` means `k` cells in total:
+the focal cell plus `k - 1` other cells.
 }

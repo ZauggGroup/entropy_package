@@ -40,12 +40,12 @@ run_entropy(
 \item{neighbors}{Optional neighbor definition. Either a named list where
 `neighbors[[cell_name]]` gives that cell's neighbours as cell names or
 positions, or a Seurat `Neighbor` object, or `NULL` (default) to compute
-the graph internally. A supplied list must not contain the cell itself;
-it is rejected with a message if it does. A `Neighbor` object has its
-self entry removed automatically, so build it with `k.param = k + 1` if
-you want `k` neighbours left. Every cell must have the same number of
-distinct neighbours, empty lists aside. Numeric positions must be finite
-integers. [entropy_neighbors()] builds a valid list.}
+the graph internally. Every non-empty neighbourhood includes the focal
+cell. If a supplied list omits it, Entropy inserts it and logs that repair.
+Build a Seurat `Neighbor` object with `k.param = k`. Every cell must have
+the same total number of distinct cells, empty lists aside. Numeric
+positions must be finite integers. [entropy_neighbors()] builds a valid
+list.}
 
 \item{neighbors_method}{Character or `NULL` (default). Leave it unset and
 it is read from `neighbors`: `NULL` gives `"auto"`, a list gives
@@ -65,9 +65,9 @@ In `"counts"` mode this also reduces runtime proportionally.}
 `seu@meta.data` (e.g. `"celltype"`). If provided, entropy is computed
 within groups rather than across them. For `neighbors_method = "auto"`,
 neighbors are recomputed within each group so every cell gets exactly `k`
-neighbors from its own group. Groups with fewer than `k + 1` cells are too
-small to provide `k` neighbors; their cells are treated as orphans and
-return entropy 0, with a warning. For a supplied list or `Neighbor`
+cells including itself from its own group. Groups with fewer than `k` cells
+are too small to provide a complete neighbourhood; their cells are treated
+as orphans and return entropy 0, with a warning. For a supplied list or `Neighbor`
 object, the provided graph is pruned to within-group neighbors instead.
 Cells with `NA` in the column, or with no within-group neighbors, return
 entropy 0. If pruning leaves a non-empty entry with fewer than `k`
@@ -101,11 +101,12 @@ Works independently of `add_assay`. If either `add_assay = TRUE` or
 `meta_name` is set, the function returns the Seurat object; if both are off,
 it returns a data frame of mean entropy per cell.}
 
-\item{k}{Integer. Number of nearest neighbors, excluding the cell itself,
-used when computing neighbors internally. Must be at least 11, because the
-counts entropy estimator is undefined below 11 neighbors. Default is 15.
+\item{k}{Integer. Total number of cells in each neighbourhood, including the
+focal cell. Must be at least 11, because the counts entropy estimator is
+undefined below 11 observations. Default is 15.
 With a supplied `neighbors` list or `Neighbor` object, `k` is checked
-rather than used: every cell must have exactly `k` non-self neighbours.
+rather than used: every non-empty neighbourhood must contain exactly `k`
+cells including the focal cell.
 Leave `k` unset and it is taken from the list instead.}
 
 \item{reduction}{Character. Name of an existing dimensional reduction in
@@ -175,8 +176,8 @@ correction is requested, neighbours still come from the original data. Only
 the raw counts supplied to the entropy estimator are thinned.
 }
 \details{
-A cell is never its own neighbour. `k` always means `k` other cells,
-whichever way the graph is supplied.
+Every neighbourhood includes the focal cell. `k` always means `k` cells in
+total: the focal cell plus `k - 1` other cells.
 
 When the graph is computed here it is cached at
 `seu@misc$entropy_neighbors` and reused on the next call whose cells, `k`,

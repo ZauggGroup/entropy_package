@@ -184,15 +184,17 @@ test_that("run_entropy_h5ad enforces custom-neighbour invariants", {
     "different sizes"
   )
 
-  self <- neighbors
-  self[[1L]][1L] <- 1L
-  expect_error(
-    run_entropy_h5ad(
-      path, layer = "counts", neighbors = self,
-      neighbors_method = "custom", k = 11
+  repaired <- NULL
+  expect_message(
+    repaired <- Entropy:::.entropy_nn_normalise(
+      neighbors, cells, k = 11, k_given = TRUE
     ),
-    "their own neighbour"
+    "Inserted the focal cell"
   )
+  expect_true(all(lengths(repaired) == 11L))
+  expect_true(all(vapply(seq_along(repaired), function(i) {
+    i %in% repaired[[i]]
+  }, logical(1L))))
 
   repeated <- neighbors
   repeated[[1L]][2L] <- repeated[[1L]][1L]

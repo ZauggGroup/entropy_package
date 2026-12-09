@@ -638,16 +638,16 @@ print.entropy_recompute <- function(x, ...) {
 .entropy_recompute_neighbors <- function(seu, entropy_args) {
   embedding <- .entropy_recompute_embedding(seu, entropy_args)
   k <- if (is.null(entropy_args$k)) 15L else as.integer(entropy_args$k)
-  if (nrow(embedding) <= k) {
+  if (nrow(embedding) < k) {
     stop(sprintf("Cannot build %d fixed neighbours from %d cells.", k, nrow(embedding)),
          call. = FALSE)
   }
-  fit <- RANN::nn2(embedding, query = embedding, k = k + 1L)
+  fit <- RANN::nn2(embedding, query = embedding, k = k)
   cells <- rownames(embedding)
-  result <- lapply(seq_len(nrow(embedding)), function(i) {
-    index <- fit$nn.idx[i, fit$nn.idx[i, ] != i]
-    cells[index[seq_len(k)]]
-  })
+  indices <- .entropy_nn_include_self(
+    fit$nn.idx, k = k, k_given = TRUE
+  )
+  result <- lapply(indices, function(index) cells[index])
   names(result) <- cells
   result
 }
@@ -693,12 +693,14 @@ print.entropy_recompute <- function(x, ...) {
 .entropy_recompute_mean_knn <- function(seu, entropy_args) {
   embedding <- .entropy_recompute_embedding(seu, entropy_args)
   k <- if (is.null(entropy_args$k)) 15L else as.integer(entropy_args$k)
-  k <- min(k, nrow(embedding) - 1L)
-  if (k < 1L) return(stats::setNames(rep(NA_real_, nrow(embedding)), rownames(embedding)))
-  fit <- RANN::nn2(embedding, query = embedding, k = k + 1L)
+  k <- min(k, nrow(embedding))
+  if (k < 2L) return(stats::setNames(rep(NA_real_, nrow(embedding)), rownames(embedding)))
+  fit <- RANN::nn2(embedding, query = embedding, k = k)
   result <- vapply(seq_len(nrow(embedding)), function(i) {
+    # Density statistics describe other cells, even though the estimator's
+    # k-cell neighbourhood includes the focal cell.
     distance <- fit$nn.dists[i, fit$nn.idx[i, ] != i]
-    mean(distance[seq_len(k)])
+    mean(utils::head(distance, k - 1L))
   }, numeric(1))
   stats::setNames(result, rownames(embedding))
 }

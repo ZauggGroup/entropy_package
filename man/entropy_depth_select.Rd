@@ -78,3 +78,14 @@ from the original counts. User-supplied covariates are shown under
 "Thinning does not act on this", even when their names or interpretation
 are depth-related.
 }
+\section{After selection}{
+
+This function chooses a quantile, it does not produce the entropy you will
+analyse. The sweep scores a fixed random panel of 5,000 genes, which is
+unbiased for the all-gene mean and cancels out of every frontier ratio
+because the same panel is used at every quantile, but it is not a final
+score. It also runs with `add_assay = FALSE`, so no entropy assay is kept.
+Take `decision$q` and run [run_entropy()] over all genes with
+`depth_correct = TRUE, depth_quantile = decision$q`. When `decision$q` is 1,
+run [run_entropy()] with `depth_correct = FALSE` instead.
+}

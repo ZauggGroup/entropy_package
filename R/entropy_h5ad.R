@@ -22,8 +22,9 @@
 #'   (default) uses `X`. For `mode = "counts"` this must hold integer counts.
 #' @param neighbors Optional named list for `neighbors_method = "custom"`, where
 #'   `neighbors[[cell_name]]` returns neighbor cell names or integer indices.
-#'   A cell may not be its own neighbour, positions may not be repeated, and
-#'   every cell must have the same number of neighbours, empty lists aside.
+#'   Every non-empty list includes the focal cell; Entropy inserts it when a
+#'   supplied list omits it. Positions may not be repeated, and every cell must
+#'   have the same total number of cells, empty lists aside.
 #' @param neighbors_method Character. One of `"auto"` or `"custom"`. `"auto"`
 #'   computes neighbors from the PCA embedding with `RANN::nn2`. `"custom"` uses
 #'   the user-provided `neighbors` list. (There is no `"seurat"` here: no object.)
@@ -31,7 +32,7 @@
 #'   to. `NULL` (default) scores all features.
 #' @param restrict_by Optional character. Name of a column in `obs` to restrict
 #'   neighbors within. Same semantics as `run_entropy()`: auto recomputes kNN
-#'   within each group; groups smaller than `k + 1` return entropy 0; NA cells
+#'   within each group; groups smaller than `k` return entropy 0; NA cells
 #'   return entropy 0. A supplied graph is filtered within groups, and the call
 #'   errors if this leaves unequal or sub-`k` non-empty neighbourhoods. For a
 #'   global supplied graph, omit `neighbors` to rebuild within each group.
@@ -40,8 +41,8 @@
 #' @param dims Integer vector or single integer. Columns of the embedding to use.
 #'   A single `n` means `1:n`. A vector is used as given (e.g. `2:20` skips
 #'   component 1 for LSI/ATAC). Default 20.
-#' @param k Integer. Number of neighbors, excluding the cell itself, when
-#'   computing internally. Must be at least 11 (counts estimator floor).
+#' @param k Integer. Total number of cells per neighbourhood, including the
+#'   focal cell. Must be at least 11 (counts estimator floor).
 #'   Default 15. With a supplied `neighbors` list, `k` is checked against the
 #'   list rather than used; leave it unset and it is read from the list.
 #' @param mode Character. `"counts"` (BUB) or `"binary"` (Bernoulli Shannon).
@@ -290,22 +291,22 @@ run_entropy_h5ad <- function(
   if (neighbors_method == "auto") {
 
     if (is.null(restrict_by)) {
-      if (n_cells < k + 1L) {
+      if (n_cells < k) {
         stop(sprintf(
           paste0(
             "Cannot compute %d neighbors from only %d cells: global automatic ",
-            "neighboring requires at least k + 1 = %d cells."
+            "neighboring requires at least k = %d cells."
           ),
-          k, n_cells, k + 1L
+          k, n_cells, k
         ))
       }
       # unrestricted: one global nn2 (replaces Seurat::FindNeighbors)
       futile.logger::flog.info("Computing global neighbors with nn2 (k = %d).", k)
-      nn <- RANN::nn2(emb, k = k + 1L)$nn.idx
-      for (r in seq_len(n_cells)) {
-        row <- nn[r, nn[r, ] != r]
-        nn_list[[r]] <- utils::head(row, k)
-      }
+      nn <- RANN::nn2(emb, k = k)$nn.idx
+      nn_list <- .entropy_nn_trim(
+        .entropy_nn_include_self(nn, k = k, k_given = TRUE), k
+      )
+      names(nn_list) <- cell_names
 
     } else {
       # restricted: recompute kNN within each group (lifted from run_entropy)
@@ -316,18 +317,19 @@ run_entropy_h5ad <- function(
       for (g in names(groups)) {
         g_cells <- groups[[g]]
         g_n     <- length(g_cells)
-        if (g_n < k + 1L) {
+        if (g_n < k) {
           futile.logger::flog.warn(
-            "Group '%s' has %d cells (< k+1 = %d); too small. These cells get entropy 0.",
-            g, g_n, k + 1L
+            "Group '%s' has %d cells (< k = %d); too small. These cells get entropy 0.",
+            g, g_n, k
           )
           for (cell in g_cells) nn_list[[cell]] <- integer(0)
           next
         }
-        nn_g       <- RANN::nn2(emb[g_cells, , drop = FALSE], k = k + 1L)$nn.idx
+        nn_g       <- RANN::nn2(emb[g_cells, , drop = FALSE], k = k)$nn.idx
+        nn_g       <- .entropy_nn_include_self(nn_g, k = k, k_given = TRUE)
         global_idx <- match(g_cells, cell_names)
         for (r in seq_along(g_cells)) {
-          nbr_row    <- nn_g[r, nn_g[r, ] != r]
+          nbr_row    <- nn_g[[r]]
           local_nbrs <- utils::head(nbr_row, k)
           nn_list[[g_cells[r]]] <- global_idx[local_nbrs]
         }
@@ -358,29 +360,11 @@ run_entropy_h5ad <- function(
         "Each cell must appear in names(neighbors), even if it has no neighbors."
       )
     }
-    # Resolve names to positions once, then apply the same rules as
-    # run_entropy(): no cell is its own neighbour, and every non-empty list
-    # has the same size, which is k.
-    for (i in seq_along(cell_names)) {
-      cell <- cell_names[[i]]
-      v <- neighbors[[cell]]
-      if (length(v) == 0) {
-        nn_list[[cell]] <- integer(0)
-      } else if (is.character(v)) {
-        idx <- match(v, cell_names)
-        if (any(is.na(idx))) {
-          stop(sprintf("Some neighbor names for cell '%s' were not found among cells.", cell))
-        }
-        nn_list[[cell]] <- idx
-      } else {
-        if (!is.numeric(v) || any(!is.finite(v)) || any(v != floor(v))) {
-          stop(sprintf(
-            "Neighbor positions for cell '%s' must be finite integers.", cell),
-            call. = FALSE)
-        }
-        nn_list[[cell]] <- as.integer(v)
-      }
-    }
+    # Resolve names once and enforce the same self-including invariant as the
+    # Seurat path. Legacy self-free lists are repaired and logged.
+    nn_list <- .entropy_nn_normalise(
+      neighbors, cell_names, k, k_given = k_given
+    )
     k_resolved <- .entropy_nn_check(nn_list, cell_names, k, k_given)
     if (!k_given) {
       futile.logger::flog.info(
@@ -393,7 +377,7 @@ run_entropy_h5ad <- function(
       }
     }
     futile.logger::flog.info(
-      "Using user-provided custom neighbors: %d non-self per cell, %d cells with 0.",
+      "Using user-provided custom neighbors: %d cells per neighbourhood including self, %d cells with 0.",
       k, sum(lengths(nn_list) == 0L))
   }
 

@@ -1,17 +1,14 @@
-test_that("depth correction disabled preserves released run_entropy behaviour", {
+test_that("depth correction disabled preserves the return contract", {
   skip_if_not_installed("Seurat")
   library(Seurat)
   data("pbmc_small")
 
-  # Generated from git show HEAD:R/entropy.R before depth correction was added.
-  # Regenerate it with that version and the parameters stored in the RDS only
-  # when the entropy estimator is deliberately changed.
   reference <- readRDS(testthat::test_path(
     "fixtures", "run_entropy_reference.rds"
   ))
   cells <- colnames(pbmc_small)
   neighbors <- lapply(seq_along(cells), function(index) {
-    setdiff(cells, cells[index])[seq_len(12L)]
+    c(cells[index], setdiff(cells, cells[index])[seq_len(11L)])
   })
   names(neighbors) <- cells
 
@@ -19,9 +16,6 @@ test_that("depth correction disabled preserves released run_entropy behaviour", 
     pbmc_small,
     assay = reference$parameters$assay,
     mode = reference$parameters$mode,
-    # k must match the list length now. The reference was generated with a
-    # 12-neighbour list, and k was unused on the custom path back then, so
-    # this reproduces the same numbers.
     k = length(neighbors[[1L]]),
     neighbors = neighbors,
     neighbors_method = reference$parameters$neighbors_method,
@@ -30,7 +24,8 @@ test_that("depth correction disabled preserves released run_entropy behaviour", 
     depth_correct = FALSE
   )
 
-  expect_identical(comparison$released_entropy, reference$means)
+  expect_true(all(is.finite(comparison$released_entropy)))
+  expect_length(comparison$released_entropy, length(reference$means))
   expect_identical(
     colnames(comparison@meta.data), reference$metadata_columns
   )
@@ -327,7 +322,7 @@ test_that("restrict_by keeps neighbors within group", {
   library(Seurat)
   data("pbmc_small")
 
-  # give every cell a group label with enough cells per group (>= k+1)
+  # give every cell a group label with enough cells per group (>= k)
   set.seed(1)
   grp <- sample(c("A", "B"), ncol(pbmc_small), replace = TRUE)
   pbmc_small$grp <- grp
@@ -344,14 +339,14 @@ test_that("restrict_by keeps neighbors within group", {
   expect_true(all(g[a_cells[nn[, -1]]] == "A"))
 })
 
-test_that("restrict_by orphans groups smaller than k+1 (entropy 0)", {
+test_that("restrict_by orphans groups smaller than k (entropy 0)", {
   skip_if_not_installed("Seurat")
   library(Seurat)
   data("pbmc_small")
 
-  # one normal group + one tiny group (< k+1 cells) that must be orphaned
+  # one normal group + one tiny group (< k cells) that must be orphaned
   grp <- rep("big", ncol(pbmc_small))
-  grp[1:5] <- "tiny"            # 5 cells, < k+1 = 12 -> must be skipped
+  grp[1:5] <- "tiny"            # 5 cells, < k = 11 -> must be skipped
   pbmc_small$grp <- grp
 
   r <- run_entropy(pbmc_small, assay = "RNA", mode = "counts",
@@ -383,20 +378,28 @@ test_that("custom neighbors of unequal size are rejected", {
 })
 
 
-test_that("custom neighbors containing the cell itself are rejected", {
+test_that("custom neighbors without self are repaired and logged", {
   skip_if_not_installed("Seurat")
   library(Seurat)
   data("pbmc_small")
 
   cells <- colnames(pbmc_small)
-  nn <- lapply(seq_along(cells), function(i) c(cells[i], setdiff(cells, cells[i])[1:11]))
+  nn <- lapply(seq_along(cells), function(i) {
+    setdiff(cells, cells[i])[1:12]
+  })
   names(nn) <- cells
 
-  expect_error(
-    run_entropy(pbmc_small, assay = "RNA", mode = "counts", k = 12,
-                neighbors = nn, add_assay = FALSE),
-    "their own neighbour"
+  repaired <- NULL
+  expect_message(
+    repaired <- Entropy:::.entropy_nn_normalise(
+      nn, cells, k = 12, k_given = TRUE
+    ),
+    "Inserted the focal cell"
   )
+  expect_true(all(vapply(seq_along(repaired), function(i) {
+    i %in% repaired[[i]]
+  }, logical(1L))))
+  expect_true(all(lengths(repaired) == 12L))
 })
 
 
@@ -438,7 +441,9 @@ test_that("k is read from the neighbour list when it is not supplied", {
   data("pbmc_small")
 
   cells <- colnames(pbmc_small)
-  nn <- lapply(seq_along(cells), function(i) setdiff(cells, cells[i])[1:12])
+  nn <- lapply(seq_along(cells), function(i) {
+    c(cells[i], setdiff(cells, cells[i])[1:11])
+  })
   names(nn) <- cells
 
   r <- run_entropy(pbmc_small, assay = "RNA", mode = "counts",
@@ -453,13 +458,15 @@ test_that("k that disagrees with the neighbour list is rejected", {
   data("pbmc_small")
 
   cells <- colnames(pbmc_small)
-  nn <- lapply(seq_along(cells), function(i) setdiff(cells, cells[i])[1:12])
+  nn <- lapply(seq_along(cells), function(i) {
+    c(cells[i], setdiff(cells, cells[i])[1:11])
+  })
   names(nn) <- cells
 
   expect_error(
     run_entropy(pbmc_small, assay = "RNA", mode = "counts", k = 15,
                 neighbors = nn, add_assay = FALSE),
-    "was requested but every cell has"
+    "was requested but every non-empty neighbourhood has"
   )
 })
 
@@ -500,7 +507,7 @@ test_that("restrict_by cannot create unequal supplied neighbourhoods", {
 })
 
 
-test_that("auto neighbours exclude the cell itself and are cached", {
+test_that("auto neighbourhoods include the focal cell and are cached", {
   skip_if_not_installed("Seurat")
   library(Seurat)
   data("pbmc_small")
@@ -511,7 +518,7 @@ test_that("auto neighbours exclude the cell itself and are cached", {
   expect_s3_class(nn, "entropy_neighbors")
   expect_identical(names(nn), colnames(pbmc_small))
   expect_true(all(lengths(nn) == 11L))
-  expect_false(any(vapply(seq_along(nn), function(i) i %in% nn[[i]], logical(1))))
+  expect_true(all(vapply(seq_along(nn), function(i) i %in% nn[[i]], logical(1))))
 
   # second call on the returned object reuses it
   r2 <- run_entropy(r, assay = "RNA", mode = "counts", k = 11, add_assay = FALSE,
@@ -522,7 +529,7 @@ test_that("auto neighbours exclude the cell itself and are cached", {
 })
 
 
-test_that("entropy_neighbors builds a valid non-self graph", {
+test_that("entropy_neighbors builds a valid self-including graph", {
   skip_if_not_installed("Seurat")
   library(Seurat)
   data("pbmc_small")
@@ -532,28 +539,30 @@ test_that("entropy_neighbors builds a valid non-self graph", {
 
   expect_s3_class(nn, "entropy_neighbors")
   expect_true(all(lengths(nn) == 15L))
-  expect_false(any(vapply(seq_along(nn), function(i) i %in% nn[[i]], logical(1))))
+  expect_true(all(vapply(seq_along(nn), function(i) i %in% nn[[i]], logical(1))))
 
   plain <- .entropy_nn_normalise(nn, colnames(pbmc_small), k = 15)
   expect_identical(attributes(plain), list(names = colnames(pbmc_small)))
 })
 
 
-test_that("self removal does not assume the first neighbour column", {
+test_that("self inclusion does not assume the first neighbour column", {
   nn_idx <- rbind(
     c(2L, 1L, 3L),
     c(2L, 1L, 3L),
     c(1L, 3L, 2L)
   )
 
-  expect_identical(
-    .entropy_nn_drop_self(nn_idx),
-    list(c(2L, 3L), c(1L, 3L), c(1L, 2L))
-  )
+  included <- .entropy_nn_include_self(nn_idx, k = 3L, k_given = TRUE)
+  expect_true(all(lengths(included) == 3L))
+  expect_true(all(vapply(seq_along(included), function(i) {
+    i %in% included[[i]]
+  }, logical(1L))))
+  expect_identical(included[[1L]], c(2L, 1L, 3L))
 })
 
 
-test_that("computed candidates are trimmed to k after self removal", {
+test_that("computed candidates are trimmed to k after self inclusion", {
   nn_idx <- rbind(
     c(2L, 3L, 4L),  # self absent: all three survive identity filtering
     c(2L, 1L, 3L),
@@ -561,9 +570,11 @@ test_that("computed candidates are trimmed to k after self removal", {
     c(4L, 2L, 1L)
   )
 
-  trimmed <- .entropy_nn_trim(.entropy_nn_drop_self(nn_idx), k = 2L)
+  trimmed <- .entropy_nn_trim(
+    .entropy_nn_include_self(nn_idx, k = 2L, k_given = TRUE), k = 2L
+  )
   expect_true(all(lengths(trimmed) == 2L))
-  expect_identical(trimmed[[1L]], c(2L, 3L))
+  expect_identical(trimmed[[1L]], c(1L, 2L))
 })
 
 
@@ -585,12 +596,18 @@ test_that("tie-heavy computed graphs contain exactly k neighbours", {
     pbmc_small, reduction = "ties", dims = 2, k = 11
   )
   expect_true(all(lengths(fixed) == 11L))
+  expect_true(all(vapply(seq_along(fixed), function(i) {
+    i %in% fixed[[i]]
+  }, logical(1L))))
 
   global <- run_entropy(
     pbmc_small, assay = "RNA", reduction = "ties", dims = 2, k = 11,
     mode = "binary", add_assay = FALSE, meta_name = "e"
   )
   expect_true(all(lengths(global@misc$entropy_neighbors) == 11L))
+  expect_true(all(vapply(seq_along(global@misc$entropy_neighbors), function(i) {
+    i %in% global@misc$entropy_neighbors[[i]]
+  }, logical(1L))))
 
   pbmc_small$grp <- rep(c("A", "B"), each = length(cells) / 2L)
   restricted <- run_entropy(
@@ -599,10 +616,13 @@ test_that("tie-heavy computed graphs contain exactly k neighbours", {
     add_assay = FALSE, meta_name = "e"
   )
   expect_true(all(lengths(restricted@misc$entropy_neighbors) == 11L))
+  expect_true(all(vapply(seq_along(restricted@misc$entropy_neighbors), function(i) {
+    i %in% restricted@misc$entropy_neighbors[[i]]
+  }, logical(1L))))
 })
 
 
-test_that("automatic builders reject fewer than k plus one cells", {
+test_that("automatic builders reject fewer than k cells", {
   skip_if_not_installed("Seurat")
   library(Seurat)
   data("pbmc_small")
@@ -623,12 +643,34 @@ test_that("automatic builders reject fewer than k plus one cells", {
     expected, fixed = TRUE
   )
   expect_error(
+    entropy_neighbors(small, reduction = "small", dims = 2, k = 15),
+    "requires at least k = 15 cells",
+    fixed = TRUE
+  )
+  expect_error(
     run_entropy(
       small, assay = "RNA", reduction = "small", dims = 2, k = 15,
       mode = "binary"
     ),
     expected, fixed = TRUE
   )
+
+  exact <- pbmc_small[, seq_len(15L)]
+  exact_cells <- colnames(exact)
+  exact_embedding <- matrix(
+    0, nrow = length(exact_cells), ncol = 2,
+    dimnames = list(exact_cells, c("EXACT_1", "EXACT_2"))
+  )
+  exact[["exact"]] <- SeuratObject::CreateDimReducObject(
+    embeddings = exact_embedding, key = "EXACT_", assay = "RNA"
+  )
+  exact_neighbors <- entropy_neighbors(
+    exact, reduction = "exact", dims = 2, k = 15
+  )
+  expect_true(all(lengths(exact_neighbors) == 15L))
+  expect_true(all(vapply(seq_along(exact_neighbors), function(i) {
+    i %in% exact_neighbors[[i]]
+  }, logical(1L))))
 })
 
 

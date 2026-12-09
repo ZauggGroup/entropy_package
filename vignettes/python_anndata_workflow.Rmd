@@ -148,15 +148,16 @@ The returned data frame has one row per cell. Its row names are the original
 `adata.obs_names`, and the `Entropy_mean` column contains the mean gene-expression
 entropy for each cell.
 
-As of Entropy 0.7.0, `k` means `k` other cells and never includes the focal
-cell. Results therefore differ slightly from values produced with 0.6.0 and
-should not be compared across those versions.
+As of Entropy 0.8.0, `k` means `k` cells in total, including the focal cell.
+This restores the convention used by the default Seurat path in 0.6.0, so
+default-path 0.8.0 values match 0.6.0 again. Values from 0.7.x are not directly
+comparable. The h5ad and `restrict_by` paths change relative to 0.7.x because
+they previously excluded the focal cell.
 
 The h5ad path also validates every supplied custom neighbour list. A cell
-cannot name itself, every non-empty list must have the same size, and an
-explicit `k` must equal that size. A custom list that worked in 0.6.0 can now
-error; remove self entries, make the list sizes equal, and either pass the
-matching `k` or leave `k` unset so it is inferred.
+must occur in its own non-empty list, every non-empty list must have the same
+total size, and an explicit `k` must equal that size. Entropy inserts and logs
+the focal cell when a supplied list omits it. Positions must still be distinct.
 
 For example, the first rows for the bundled synthetic AnnData test object are:
 
@@ -337,7 +338,7 @@ For the bundled object, the within-cell-type result is:
  0.5485  0.5993  0.8692  0.8135  0.9136  1.2174
 ```
 
-For automatic neighbors, each group needs at least `k + 1` cells. Cells in
+For automatic neighbors, each group needs at least `k` cells. Cells in
 smaller groups receive entropy 0 because a valid neighborhood cannot be
 constructed. Cells with a missing value in `restrict_by` also receive entropy
 0.
@@ -640,9 +641,9 @@ Alternatively, set `pca_key` to another cell embedding stored in `adata.obsm`.
 
 ### Too few cells
 
-Global automatic neighbors require at least `k + 1` cells. The counts
-estimator also requires at least 11 neighbors, so a count-mode dataset needs at
-least 12 cells.
+Global automatic neighbors require at least `k` cells. The counts
+estimator also requires at least 11 observations, so a count-mode dataset needs
+at least 11 cells.
 
 ### Results do not align with AnnData
 

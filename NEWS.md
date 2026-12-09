@@ -1,3 +1,31 @@
+# Entropy 0.8.0
+
+## Breaking
+
+* The focal cell is again part of its own entropy neighbourhood. `k` now means
+  `k` cells in total: the focal cell plus `k - 1` other cells. Version 0.7.0
+  excluded the focal cell on every path. This release reverses that decision
+  consistently for the default Seurat path, `restrict_by`, supplied graphs,
+  and `run_entropy_h5ad()`. The estimator still sees exactly `k` observations,
+  so the BUB tables and entropy ceiling are unchanged.
+
+* On the default Seurat path, 0.8.0 values match 0.6.0 values again for the
+  same inputs and parameters. The `restrict_by` and h5ad paths change relative
+  to 0.7.x because those paths previously used `k` other cells. Results from
+  0.7.x should not be mixed with 0.8.0 results.
+
+* A non-empty supplied neighbour list that omits its focal cell is repaired by
+  inserting it, and the repair is logged. `k` is checked against the resulting
+  total neighbourhood size. Seurat `Neighbor` objects should now be built with
+  `k.param = k`.
+
+## Fixed
+
+* Distance statistics continue to exclude the focal cell by identity. This
+  prevents the zero self-distance from shrinking `mean_knn_dist` by
+  `(k - 1) / k` when estimator neighbourhoods include self. Cached 0.7.x
+  graphs are invalidated and rebuilt under the new convention.
+
 # Entropy 0.7.1
 
 * Depth correction without *scuttle* is much faster. The built-in count

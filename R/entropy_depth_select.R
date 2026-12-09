@@ -680,6 +680,9 @@ print.entropy_depth_selection <- function(x, ...) {
   values <- numeric(nrow(embedding))
   for (index in seq_len(nrow(embedding))) {
     neighbor_index <- neighbors[[index]]
+    # Density describes surrounding cells. The estimator includes self, but a
+    # zero self-distance must not shrink this covariate by (k - 1) / k.
+    neighbor_index <- neighbor_index[neighbor_index != index]
     differences <- sweep(
       embedding[neighbor_index, , drop = FALSE], 2L,
       embedding[index, ], FUN = "-"

@@ -6,8 +6,8 @@
 #' correction is requested, neighbours still come from the original data. Only
 #' the raw counts supplied to the entropy estimator are thinned.
 #'
-#' A cell is never its own neighbour. `k` always means `k` other cells,
-#' whichever way the graph is supplied.
+#' Every neighbourhood includes the focal cell. `k` always means `k` cells in
+#' total: the focal cell plus `k - 1` other cells.
 #'
 #' When the graph is computed here it is cached at
 #' `seu@misc$entropy_neighbors` and reused on the next call whose cells, `k`,
@@ -26,12 +26,12 @@
 #' @param neighbors Optional neighbor definition. Either a named list where
 #'   `neighbors[[cell_name]]` gives that cell's neighbours as cell names or
 #'   positions, or a Seurat `Neighbor` object, or `NULL` (default) to compute
-#'   the graph internally. A supplied list must not contain the cell itself;
-#'   it is rejected with a message if it does. A `Neighbor` object has its
-#'   self entry removed automatically, so build it with `k.param = k + 1` if
-#'   you want `k` neighbours left. Every cell must have the same number of
-#'   distinct neighbours, empty lists aside. Numeric positions must be finite
-#'   integers. [entropy_neighbors()] builds a valid list.
+#'   the graph internally. Every non-empty neighbourhood includes the focal
+#'   cell. If a supplied list omits it, Entropy inserts it and logs that repair.
+#'   Build a Seurat `Neighbor` object with `k.param = k`. Every cell must have
+#'   the same total number of distinct cells, empty lists aside. Numeric
+#'   positions must be finite integers. [entropy_neighbors()] builds a valid
+#'   list.
 #' @param neighbors_method Character or `NULL` (default). Leave it unset and
 #'   it is read from `neighbors`: `NULL` gives `"auto"`, a list gives
 #'   `"custom"`, a `Neighbor` object gives `"seurat"`. Passing it explicitly
@@ -47,9 +47,9 @@
 #'   `seu@meta.data` (e.g. `"celltype"`). If provided, entropy is computed
 #'   within groups rather than across them. For `neighbors_method = "auto"`,
 #'   neighbors are recomputed within each group so every cell gets exactly `k`
-#'   neighbors from its own group. Groups with fewer than `k + 1` cells are too
-#'   small to provide `k` neighbors; their cells are treated as orphans and
-#'   return entropy 0, with a warning. For a supplied list or `Neighbor`
+#'   cells including itself from its own group. Groups with fewer than `k` cells
+#'   are too small to provide a complete neighbourhood; their cells are treated
+#'   as orphans and return entropy 0, with a warning. For a supplied list or `Neighbor`
 #'   object, the provided graph is pruned to within-group neighbors instead.
 #'   Cells with `NA` in the column, or with no within-group neighbors, return
 #'   entropy 0. If pruning leaves a non-empty entry with fewer than `k`
@@ -77,11 +77,12 @@
 #'   Works independently of `add_assay`. If either `add_assay = TRUE` or
 #'   `meta_name` is set, the function returns the Seurat object; if both are off,
 #'   it returns a data frame of mean entropy per cell.
-#' @param k Integer. Number of nearest neighbors, excluding the cell itself,
-#'   used when computing neighbors internally. Must be at least 11, because the
-#'   counts entropy estimator is undefined below 11 neighbors. Default is 15.
+#' @param k Integer. Total number of cells in each neighbourhood, including the
+#'   focal cell. Must be at least 11, because the counts entropy estimator is
+#'   undefined below 11 observations. Default is 15.
 #'   With a supplied `neighbors` list or `Neighbor` object, `k` is checked
-#'   rather than used: every cell must have exactly `k` non-self neighbours.
+#'   rather than used: every non-empty neighbourhood must contain exactly `k`
+#'   cells including the focal cell.
 #'   Leave `k` unset and it is taken from the list instead.
 #' @param force_neighbors Logical. If `TRUE`, ignore any cached neighbour graph
 #'   on the object and recompute. Default `FALSE`.
@@ -620,7 +621,8 @@ run_entropy <- function(
     nn_key <- list(
       cells = colnames(seu), k = k, reduction = reduction, dims = dims,
       neighbor_assay = neighbor_assay,
-      restrict_by = if (is.null(restrict_by)) NA_character_ else restrict_by
+      restrict_by = if (is.null(restrict_by)) NA_character_ else restrict_by,
+      include_self = TRUE
     )
     cached <- seu@misc$entropy_neighbors
     if (!force_neighbors && !is.null(cached) &&
@@ -651,30 +653,30 @@ run_entropy <- function(
 
     if (is.null(restrict_by)) {
       # ---- unrestricted: global kNN on the embedding ----
-      # k + 1 then drop self, so k means k OTHER cells. The restricted branch
-      # below has always done this. The unrestricted branch used to include
-      # the cell itself as one of the k observations.
+      # k is the complete estimator neighbourhood, including the focal cell.
       emb <- Seurat::Embeddings(seu[[reduction]])[, dims, drop = FALSE]
-      if (nrow(emb) <= k) {
+      if (nrow(emb) < k) {
         stop(sprintf(paste0(
           "Cannot compute %d neighbors from only %d cells: global automatic ",
-          "neighboring requires at least k + 1 = %d cells."),
-          k, nrow(emb), k + 1L), call. = FALSE)
+          "neighboring requires at least k = %d cells."),
+          k, nrow(emb), k), call. = FALSE)
       }
 
       nn <- suppressMessages(Seurat::FindNeighbors(
         emb,
-        k.param = k + 1L,
+        k.param = k,
         return.neighbor = TRUE,
         verbose = FALSE
       ))
 
-      neighbors <- .entropy_nn_trim(.entropy_nn_drop_self(nn@nn.idx), k)
+      neighbors <- .entropy_nn_trim(
+        .entropy_nn_include_self(nn@nn.idx, k = k, k_given = TRUE), k
+      )
       names(neighbors) <- colnames(seu)
       neighbors_method <- "custom"
 
       futile.logger::flog.info(
-        "Computed %d non-self neighbors per cell on reduction '%s' (dims %d:%d).",
+        "Computed %d cells per neighbourhood, including self, on reduction '%s' (dims %d:%d).",
         k, reduction, min(dims), max(dims)
       )
 
@@ -702,22 +704,23 @@ run_entropy <- function(
         g_cells <- groups[[g]]
         g_n     <- length(g_cells)
 
-        if (g_n < k + 1L) {
+        if (g_n < k) {
           futile.logger::flog.warn(
-            "Group '%s' has %d cells (< k+1 = %d); too small for %d neighbors. These cells get entropy 0.",
-            g, g_n, k + 1L, k
+            "Group '%s' has %d cells (< k = %d); too small for a %d-cell neighbourhood. These cells get entropy 0.",
+            g, g_n, k, k
           )
           for (cell in g_cells) neighbors[[cell]] <- integer(0)
           next
         }
 
-        nn_g <- RANN::nn2(emb[g_cells, , drop = FALSE], k = k + 1L)$nn.idx
-        # Remove self by identity (ties mean it need not be column 1), then map
-        # local row/column indices back to global cell indices.
+        nn_g <- RANN::nn2(emb[g_cells, , drop = FALSE], k = k)$nn.idx
+        # Guarantee self by identity (ties mean it need not be column 1), then
+        # map local row/column indices back to global cell indices.
+        nn_g <- .entropy_nn_include_self(nn_g, k = k, k_given = TRUE)
         global_idx <- match(g_cells, colnames(seu))
         for (r in seq_along(g_cells)) {
-          nbr_row    <- nn_g[r, ]
-          local_nbrs <- utils::head(nbr_row[nbr_row != r], k)
+          nbr_row    <- nn_g[[r]]
+          local_nbrs <- utils::head(nbr_row, k)
           neighbors[[g_cells[r]]] <- global_idx[local_nbrs]
         }
       }
@@ -750,8 +753,8 @@ run_entropy <- function(
 
   } else if (restrict_method != "auto") {
     # Custom list or Seurat Neighbor object, normalised to one list form.
-    # Self is never a neighbour: a Neighbor object has its self entry
-    # dropped, a user list that contains self is rejected.
+    # Every non-empty neighbourhood includes self. Legacy self-free lists are
+    # repaired before validation.
     if (is.null(neighbors)) {
       stop(sprintf("`neighbors` must be provided when neighbors_method = '%s'.",
                    neighbors_method), call. = FALSE)
@@ -763,7 +766,9 @@ run_entropy <- function(
         call. = FALSE)
     }
 
-    neighbors <- .entropy_nn_normalise(neighbors, colnames(seu), k)
+    neighbors <- .entropy_nn_normalise(
+      neighbors, colnames(seu), k, k_given = k_given
+    )
     k_resolved <- .entropy_nn_check(neighbors, colnames(seu), k, k_given)
     if (!k_given) {
       futile.logger::flog.info(
@@ -778,7 +783,7 @@ run_entropy <- function(
     neighbors_method <- "custom"
 
     futile.logger::flog.info(
-      "Using user-provided neighbors (%s): %d non-self per cell, %d cells with 0.",
+      "Using user-provided neighbors (%s): %d cells per neighbourhood including self, %d cells with 0.",
       restrict_method, k, sum(lengths(neighbors) == 0L)
     )
   }
