@@ -31,6 +31,41 @@ run_gene_blocking_fixture <- function(fixture, ...) {
 }
 
 
+test_that("chunked matrices preserve scores and cell order across batches", {
+  skip_on_os("windows")
+  set.seed(21)
+  cells <- paste0("cell", seq_len(24L))
+  mat <- Matrix::Matrix(
+    matrix(sample(0:4, 24L * 8L, replace = TRUE), nrow = 8L,
+           dimnames = list(paste0("gene", seq_len(8L)), cells)),
+    sparse = TRUE
+  )
+  neighbors <- stats::setNames(lapply(seq_along(cells), function(i) {
+    as.integer((i + 0:11 - 1L) %% length(cells) + 1L)
+  }), cells)
+  # Six chunks with two workers exercises a complete batch and a partial one.
+  chunks <- split(rev(cells), rep(seq_len(6L), each = 4L))
+  .entropy_cache$precomputed_bub <- readRDS(system.file(
+    "extdata", "precomputed_bub_5000.rds", package = "Entropy"
+  ))
+  .entropy_cache$binary_entropy_lookup <- readRDS(system.file(
+    "extdata", "binary_entropy_lookup_100.rds", package = "Entropy"
+  ))
+
+  for (mode in c("counts", "binary")) {
+    expected <- .entropy_compute_matrix(
+      mat, mat > 0, mode, cells, neighbors, "none", NULL, FALSE, 1L
+    )
+    for (parallelize in c(FALSE, TRUE)) {
+      actual <- .entropy_compute_matrix(
+        mat, mat > 0, mode, cells, neighbors, "auto", chunks, parallelize, 2L
+      )
+      expect_identical(actual, expected)
+    }
+  }
+})
+
+
 test_that("gene-blocked means equal unblocked means", {
   skip_if_not_installed("Seurat")
   fixture <- make_gene_blocking_fixture()

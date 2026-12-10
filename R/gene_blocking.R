@@ -337,19 +337,37 @@ entropy_read_genes <- function(block_dir, genes) {
     chunk_matrix
   }
 
-  if (parallelize) {
-    futile.logger::flog.info("Running chunks in parallel with %d cores.", n_cores)
-    chunk_results <- parallel::mclapply(chunks, run_chunk, mc.cores = n_cores)
-  } else {
+  if (!parallelize) {
     futile.logger::flog.info("Running chunks sequentially.")
-    chunk_results <- lapply(chunks, function(chunk_cell_names) {
+    for (chunk_cell_names in chunks) {
       pb$tick(length(chunk_cell_names))
-      run_chunk(chunk_cell_names)
-    })
+      entropy_matrix[, chunk_cell_names] <- run_chunk(chunk_cell_names)
+    }
+    return(entropy_matrix)
   }
-  for (i in seq_along(chunk_results)) {
-    names_i <- colnames(chunk_results[[i]])
-    entropy_matrix[, names_i] <- chunk_results[[i]]
+
+  futile.logger::flog.info("Running chunks in parallel with %d cores.", n_cores)
+  # mclapply returns a complete list. Give each worker at most two chunks per
+  # batch so the parent never has to collect results for the full matrix.
+  batch_size <- 2 * n_cores
+  for (start in seq.int(1L, length(chunks), by = batch_size)) {
+    end <- min(start + batch_size - 1L, length(chunks))
+    batch <- chunks[seq.int(start, end)]
+    chunk_results <- parallel::mclapply(batch, run_chunk, mc.cores = n_cores)
+    for (i in seq_along(batch)) {
+      if (!is.matrix(chunk_results[[i]])) {
+        detail <- if (inherits(chunk_results[[i]], "try-error")) {
+          trimws(as.character(chunk_results[[i]]))
+        } else {
+          "Worker returned no entropy matrix."
+        }
+        stop(sprintf("Entropy chunk %d failed: %s", start + i - 1L, detail),
+             call. = FALSE)
+      }
+      entropy_matrix[, batch[[i]]] <- chunk_results[[i]]
+    }
+    rm(chunk_results)
+    gc(verbose = FALSE)
   }
   entropy_matrix
 }

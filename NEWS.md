@@ -21,6 +21,11 @@
 
 ## Fixed
 
+* Chunked Seurat entropy computation no longer accumulates all chunk results
+  alongside the output matrix. It writes chunks into the output immediately
+  in serial mode and processes bounded batches in parallel, reducing peak
+  memory in both the in-memory and gene-blocked paths.
+
 * Distance statistics continue to exclude the focal cell by identity. This
   prevents the zero self-distance from shrinking `mean_knn_dist` by
   `(k - 1) / k` when estimator neighbourhoods include self. Cached 0.7.x
