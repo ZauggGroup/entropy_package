@@ -1,3 +1,11 @@
+# Entropy 0.8.1
+
+* Breaking change: cells with an empty neighbourhood now have `NA` entropy
+  instead of zero in Seurat and h5ad, including per-feature scores and per-cell
+  means. This changes results for `restrict_by` groups smaller than `k` and
+  explicitly empty entries in supplied neighbour lists. A feature with no
+  counts in a non-empty neighbourhood still scores zero.
+
 # Entropy 0.8.0
 
 ## Breaking

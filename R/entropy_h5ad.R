@@ -11,6 +11,9 @@
 #'   `adata.obs['Entropy_mean'] = pd.read_csv('out.csv',
 #'   index_col=0)['Entropy_mean']`
 #' The full gene x cell entropy matrix is opt-in via `output_path`.
+#' A cell with an empty neighbourhood returns `NA` for every feature and for
+#' its mean entropy. A feature with no counts in a non-empty neighbourhood
+#' still returns zero.
 #'
 #' @details
 #' Direct h5ad support is optional and requires R >= 4.5.0,
@@ -32,8 +35,8 @@
 #'   to. `NULL` (default) scores all features.
 #' @param restrict_by Optional character. Name of a column in `obs` to restrict
 #'   neighbors within. Same semantics as `run_entropy()`: auto recomputes kNN
-#'   within each group; groups smaller than `k` return entropy 0; NA cells
-#'   return entropy 0. A supplied graph is filtered within groups, and the call
+#'   within each group. Cells in groups smaller than `k` or with missing group
+#'   labels return `NA` entropy. A supplied graph is filtered within groups, and the call
 #'   errors if this leaves unequal or sub-`k` non-empty neighbourhoods. For a
 #'   global supplied graph, omit `neighbors` to rebuild within each group.
 #' @param pca_key Character. Key in `obsm` holding the embedding. Default
@@ -319,7 +322,7 @@ run_entropy_h5ad <- function(
         g_n     <- length(g_cells)
         if (g_n < k) {
           futile.logger::flog.warn(
-            "Group '%s' has %d cells (< k = %d); too small. These cells get entropy 0.",
+            "Group '%s' has %d cells (< k = %d); too small. These cells get NA entropy.",
             g, g_n, k
           )
           for (cell in g_cells) nn_list[[cell]] <- integer(0)
@@ -338,8 +341,7 @@ run_entropy_h5ad <- function(
       for (cell in na_cells) nn_list[[cell]] <- integer(0)
 
       futile.logger::flog.info(
-        "Within-group neighbors: mean %.1f per cell; %d cells with 0 neighbors.",
-        mean(lengths(nn_list)), sum(lengths(nn_list) == 0)
+        "Within-group neighbors: mean %.1f per cell.", mean(lengths(nn_list))
       )
     }
 
@@ -377,8 +379,8 @@ run_entropy_h5ad <- function(
       }
     }
     futile.logger::flog.info(
-      "Using user-provided custom neighbors: %d cells per neighbourhood including self, %d cells with 0.",
-      k, sum(lengths(nn_list) == 0L))
+      "Using user-provided custom neighbors: %d cells per non-empty neighbourhood including self.",
+      k)
   }
 
   if (neighbors_method == "auto") {
@@ -404,12 +406,18 @@ run_entropy_h5ad <- function(
     # non-empty neighbourhoods.
     .entropy_nn_check_restricted(nn_list, cell_names, k)
     futile.logger::flog.info(
-      "Within-group filtering: mean neighbors %.1f -> %.1f; %d cells now with 0 neighbors.",
-      mean(n_before), mean(lengths(nn_list)), sum(lengths(nn_list) == 0)
+      "Within-group filtering: mean neighbors %.1f -> %.1f.",
+      mean(n_before), mean(lengths(nn_list))
     )
   }
 
   ###################### NN finish ############################################
+  n_empty <- sum(lengths(nn_list) == 0L)
+  if (n_empty > 0L) {
+    futile.logger::flog.info(
+      "%d cells have empty neighbourhoods. Their entropy is set to NA.", n_empty
+    )
+  }
 
   depth_target <- NULL
   depth_corrected_mat <- NULL

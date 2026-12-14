@@ -339,9 +339,9 @@ For the bundled object, the within-cell-type result is:
 ```
 
 For automatic neighbors, each group needs at least `k` cells. Cells in
-smaller groups receive entropy 0 because a valid neighborhood cannot be
+smaller groups receive `NA` entropy because a valid neighborhood cannot be
 constructed. Cells with a missing value in `restrict_by` also receive entropy
-0.
+`NA`. A feature with no counts in a valid neighborhood still scores zero.
 
 ## Chunked computation for larger objects
 

@@ -6,6 +6,7 @@
 #' detected-gene count, neighbour graph, and gene panel are fixed before the
 #' sweep. The uncorrected score is included as `q = 1`, so correction is
 #' recommended only when a tested quantile has the largest weighted objective.
+#' Cells with missing entropy scores are excluded from the fits.
 #'
 #' The retention weight `w` controls how much retained variation is valued
 #' relative to removed depth-aligned variation. The default, `w = 1.5`, was
@@ -338,7 +339,7 @@ entropy_depth_select <- function(
     } else {
       floor(stats::quantile(totals, q, names = FALSE, type = 7))
     }
-    if (length(score) != length(cell_names) || any(!is.finite(score)) ||
+    if (length(score) != length(cell_names) || any(is.infinite(score) | is.nan(score)) ||
         !identical(as.numeric(target_depth), as.numeric(expected_target)) ||
         !identical(as.integer(n_cells_corrected),
                    as.integer(sum(totals > expected_target)))) {
@@ -360,26 +361,28 @@ entropy_depth_select <- function(
     gc(verbose = FALSE)
   }
 
+  scored <- Reduce(`&`, lapply(runs, function(run) is.finite(run$score)))
   frontier <- .entropy_depth_frontier(runs, detected_genes, w)
   choice <- .entropy_depth_choose(frontier, w)
   selected_run <- runs[[match(choice$q, q_grid)]]
   baseline_run <- runs[[match(1, q_grid)]]
 
   baseline_screen <- .entropy_depth_screen(
-    baseline_run$score, covariate_data, group_values,
+    baseline_run$score[scored], covariate_data[scored, , drop = FALSE],
+    group_values[scored],
     state = "uncorrected", q = 1
   )
   selected_screen <- if (identical(choice$q, 1)) {
-    .entropy_depth_screen(
-      baseline_run$score, covariate_data, group_values,
-      state = "selected", q = 1
-    )
+    baseline_screen
   } else {
     .entropy_depth_screen(
-      selected_run$score, covariate_data, group_values,
+      selected_run$score[scored], covariate_data[scored, , drop = FALSE],
+      group_values[scored],
       state = "selected", q = choice$q
     )
   }
+  selected_screen$summary$state <- "selected"
+  selected_screen$within$state <- "selected"
 
   decision_row <- frontier[frontier$q == choice$q, , drop = FALSE][1L, ]
   decision <- list(
@@ -662,7 +665,7 @@ print.entropy_depth_selection <- function(x, ...) {
     identical(cached$signature_id, signature_id) &&
     identical(names(cached$score), cells) &&
     length(cached$score) == length(cells) &&
-    all(is.finite(cached$score)) &&
+    is.numeric(cached$score) && !any(is.infinite(cached$score) | is.nan(cached$score)) &&
     length(cached$target_depth) == 1L && is.finite(cached$target_depth) &&
     length(cached$n_cells_corrected) == 1L &&
     is.finite(cached$n_cells_corrected)
@@ -778,6 +781,13 @@ print.entropy_depth_selection <- function(x, ...) {
 
 
 .entropy_depth_split <- function(score, detected_genes) {
+  use <- is.finite(score) & is.finite(detected_genes)
+  score <- score[use]
+  detected_genes <- detected_genes[use]
+  if (length(score) < 3L) {
+    stop("Depth selection requires at least three cells with finite entropy and detected-gene counts.",
+         call. = FALSE)
+  }
   total <- stats::var(score)
   if (!is.finite(total) || total <= 0) {
     stop("Entropy has no finite cell-to-cell variance. Depth selection is not possible.",
@@ -796,8 +806,10 @@ print.entropy_depth_selection <- function(x, ...) {
 
 
 .entropy_depth_frontier <- function(runs, detected_genes, w) {
+  # Compare every correction on the same cells as the baseline.
+  use <- Reduce(`&`, lapply(runs, function(run) is.finite(run$score)))
   rows <- lapply(runs, function(run) {
-    split <- .entropy_depth_split(run$score, detected_genes)
+    split <- .entropy_depth_split(run$score[use], detected_genes[use])
     data.frame(
       q = run$q,
       target_depth = run$target_depth,

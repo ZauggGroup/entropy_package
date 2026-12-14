@@ -66,11 +66,11 @@ In `"counts"` mode this also reduces runtime proportionally.}
 within groups rather than across them. For `neighbors_method = "auto"`,
 neighbors are recomputed within each group so every cell gets exactly `k`
 cells including itself from its own group. Groups with fewer than `k` cells
-are too small to provide a complete neighbourhood; their cells are treated
-as orphans and return entropy 0, with a warning. For a supplied list or `Neighbor`
+are too small to provide a complete neighbourhood; entropy is `NA` for
+every feature in those cells. For a supplied list or `Neighbor`
 object, the provided graph is pruned to within-group neighbors instead.
 Cells with `NA` in the column, or with no within-group neighbors, return
-entropy 0. If pruning leaves a non-empty entry with fewer than `k`
+`NA` entropy. If pruning leaves a non-empty entry with fewer than `k`
 neighbours, the call errors rather than comparing unequal neighbourhood
 sizes. For a global supplied graph, omit `neighbors` so the automatic path
 rebuilds `k` neighbours independently within each group. If `NULL`
@@ -176,8 +176,11 @@ correction is requested, neighbours still come from the original data. Only
 the raw counts supplied to the entropy estimator are thinned.
 }
 \details{
-Every neighbourhood includes the focal cell. `k` always means `k` cells in
+Every non-empty neighbourhood includes the focal cell. `k` means `k` cells in
 total: the focal cell plus `k - 1` other cells.
+A cell with an empty neighbourhood returns `NA` for every feature and for
+its mean entropy. A feature with no counts in a non-empty neighbourhood
+still returns zero.
 
 When the graph is computed here it is cached at
 `seu@misc$entropy_neighbors` and reused on the next call whose cells, `k`,

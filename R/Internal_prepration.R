@@ -34,7 +34,7 @@ get_neighbors <- function(cell_name, seu, neighbors) {
 #' @keywords internal
 calculate_entropy_for_cell <- function(cell_name, mat, neighbors_idx) {
   if (length(neighbors_idx) == 0) {
-    ent <- rep(0, nrow(mat))
+    ent <- rep(NA_real_, nrow(mat))
     names(ent) <- rownames(mat)
     return(ent)
   }
@@ -55,7 +55,7 @@ calculate_entropy_for_cell <- function(cell_name, mat, neighbors_idx) {
 calculate_entropy_for_cell_binary_fast <- function(cell_name, mat_bin, neighbors_idx) {
   n <- length(neighbors_idx)
   if (n == 0) {
-    ent <- rep(0, nrow(mat_bin))
+    ent <- rep(NA_real_, nrow(mat_bin))
     names(ent) <- rownames(mat_bin)
     return(ent)
   }
@@ -253,7 +253,7 @@ calculate_entropy_for_cell_binary <- function(cell_name, mat_bin, seu, neighbors
   neighbors_idx <- get_neighbors(cell_name, seu, neighbors)
 
   if (length(neighbors_idx) == 0) {
-    ent <- rep(0, nrow(mat_bin))
+    ent <- rep(NA_real_, nrow(mat_bin))
     names(ent) <- rownames(mat_bin)
     return(ent)
   }

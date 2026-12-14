@@ -29,7 +29,9 @@ entropy_recompute_check(
 \item{seu}{A Seurat object, or an `entropy_diagnostic` object when
 `expression_seu` is supplied.}
 
-\item{entropy}{Original finite per-cell entropy vector in Seurat cell order.
+\item{entropy}{Original numeric per-cell entropy vector in Seurat cell order.
+Cells missing an entropy score in either run are excluded from paired
+comparisons and retained in the per-cell output.
 It is read from the diagnostic when `seu` is an `entropy_diagnostic`.}
 
 \item{group}{Metadata column defining clusters. It is read from the

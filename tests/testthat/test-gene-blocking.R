@@ -43,6 +43,7 @@ test_that("chunked matrices preserve scores and cell order across batches", {
   neighbors <- stats::setNames(lapply(seq_along(cells), function(i) {
     as.integer((i + 0:11 - 1L) %% length(cells) + 1L)
   }), cells)
+  neighbors[cells[21:24]] <- rep(list(integer()), 4L)
   # Six chunks with two workers exercises a complete batch and a partial one.
   chunks <- split(rev(cells), rep(seq_len(6L), each = 4L))
   .entropy_cache$precomputed_bub <- readRDS(system.file(
@@ -62,7 +63,39 @@ test_that("chunked matrices preserve scores and cell order across batches", {
       )
       expect_identical(actual, expected)
     }
+    expect_true(all(is.na(expected[, cells[21:24]])))
   }
+})
+
+
+test_that("blocked NA columns survive depth correction and resume", {
+  skip_if_not_installed("Seurat")
+  fixture <- make_gene_blocking_fixture()
+  fixture$neighbors[1L] <- list(integer())
+  block_dir <- tempfile("entropy-empty-blocks-")
+  args <- list(fixture = fixture, k = 12L, depth_correct = TRUE, target_depth = 240L)
+  set.seed(410)
+  plain <- suppressWarnings(do.call(run_gene_blocking_fixture, args))
+  expect_identical(unname(which(is.na(plain$entropy_mean_RNA))), 1L)
+  expect_identical(unname(which(is.na(plain$entropy_mean_RNA_depth_corrected))), 1L)
+  for (attempt in 1:2) {
+    set.seed(410)
+    blocked <- suppressWarnings(do.call(
+      run_gene_blocking_fixture, c(args, list(block_dir = block_dir, block_genes = 3L))
+    ))
+    expect_equal(blocked$entropy_mean_RNA, plain$entropy_mean_RNA)
+    expect_equal(blocked$entropy_mean_RNA_depth_corrected,
+                 plain$entropy_mean_RNA_depth_corrected)
+  }
+  zero <- entropy_read_genes(block_dir, "gene8")
+  expect_true(is.na(zero[1L, 1L]))
+  expect_true(all(zero[1L, -1L] == 0))
+
+  path <- file.path(block_dir, "block_0001.rds")
+  block <- readRDS(path)
+  block$entropy[1L, 2L] <- NA_real_
+  saveRDS(block, path)
+  expect_error(entropy_read_genes(block_dir, "gene1"), "invalid NA pattern")
 })
 
 

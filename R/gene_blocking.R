@@ -84,7 +84,8 @@
 #' @keywords internal
 .entropy_prepare_manifest <- function(block_dir, cells, genes, block_genes,
                                       k, assay, mode, reduction, dims,
-                                      restrict_by, depth_correct, target_depth) {
+                                      restrict_by, depth_correct, target_depth,
+                                      empty_columns = integer()) {
   indices <- split(
     seq_along(genes),
     ceiling(seq_along(genes) / block_genes)
@@ -110,6 +111,7 @@
     target_depth = target_depth,
     package_version = as.character(utils::packageVersion("Entropy"))
   )
+  if (length(empty_columns)) manifest$empty_columns <- unname(empty_columns)
   path <- file.path(block_dir, "manifest.rds")
   if (file.exists(path)) {
     stored <- tryCatch(
@@ -140,6 +142,20 @@
 }
 
 
+.entropy_block_values_valid <- function(values, empty_columns) {
+  if (!length(empty_columns)) return(all(is.finite(values)))
+  expected_empty <- seq_len(ncol(values)) %in% empty_columns
+  all(vapply(seq_len(ncol(values)), function(j) {
+    column <- values[, j]
+    if (expected_empty[[j]]) {
+      all(is.na(column) & !is.nan(column))
+    } else {
+      all(is.finite(column))
+    }
+  }, logical(1L)))
+}
+
+
 #' @keywords internal
 .entropy_validate_block <- function(block, manifest, block_index, path) {
   row <- manifest$blocks[block_index, , drop = FALSE]
@@ -155,16 +171,17 @@
              !identical(dimnames(block$entropy),
                         list(expected_genes, manifest$cells))) {
     problem <- "its uncorrected entropy matrix does not match the manifest"
-  } else if (any(!is.finite(block$entropy))) {
-    problem <- "its uncorrected entropy matrix contains non-finite values"
+  } else if (!.entropy_block_values_valid(block$entropy, manifest$empty_columns)) {
+    problem <- "its uncorrected entropy matrix contains unexpected non-finite values or an invalid NA pattern"
   } else if (isTRUE(manifest$depth_correct) &&
              (!is.matrix(block$entropy_depth_corrected) ||
               !identical(dimnames(block$entropy_depth_corrected),
                          list(expected_genes, manifest$cells)))) {
     problem <- "its depth-corrected entropy matrix does not match the manifest"
   } else if (isTRUE(manifest$depth_correct) &&
-             any(!is.finite(block$entropy_depth_corrected))) {
-    problem <- "its depth-corrected entropy matrix contains non-finite values"
+             !.entropy_block_values_valid(block$entropy_depth_corrected,
+                                          manifest$empty_columns)) {
+    problem <- "its depth-corrected entropy matrix contains unexpected non-finite values or an invalid NA pattern"
   } else if (!isTRUE(manifest$depth_correct) &&
              !is.null(block$entropy_depth_corrected)) {
     problem <- "it contains a depth-corrected matrix for an uncorrected run"

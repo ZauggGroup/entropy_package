@@ -47,8 +47,8 @@ to. `NULL` (default) scores all features.}
 
 \item{restrict_by}{Optional character. Name of a column in `obs` to restrict
 neighbors within. Same semantics as `run_entropy()`: auto recomputes kNN
-within each group; groups smaller than `k` return entropy 0; NA cells
-return entropy 0. A supplied graph is filtered within groups, and the call
+within each group. Cells in groups smaller than `k` or with missing group
+labels return `NA` entropy. A supplied graph is filtered within groups, and the call
 errors if this leaves unequal or sub-`k` non-empty neighbourhoods. For a
 global supplied graph, omit `neighbors` to rebuild within each group.}
 
@@ -124,6 +124,9 @@ meant to be joined back into `adata.obs` in Python:
   `adata.obs['Entropy_mean'] = pd.read_csv('out.csv',
   index_col=0)['Entropy_mean']`
 The full gene x cell entropy matrix is opt-in via `output_path`.
+A cell with an empty neighbourhood returns `NA` for every feature and for
+its mean entropy. A feature with no counts in a non-empty neighbourhood
+still returns zero.
 
 
 Direct h5ad support is optional and requires R >= 4.5.0,

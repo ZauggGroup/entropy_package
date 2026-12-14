@@ -49,6 +49,26 @@ mock_recompute_from_metadata <- function() {
 }
 
 
+test_that("recompute comparisons omit missing pairs and retain per-cell scores", {
+  skip_if_not_installed("Seurat")
+  fixture <- make_recompute_fixture()
+  fixture$entropy[1L] <- NA_real_
+  fixture$seu$mock_after[2L] <- NA_real_
+  mock_recompute_from_metadata()
+  expect_warning(
+    result <- entropy_recompute_check(
+      fixture$seu, fixture$entropy, "cluster", mechanism = "remove_genes",
+      entropy_args = fixture$args, genes = "gene1", n_repeats = 1L, verbose = FALSE
+    ),
+    "excluded 2 cells with missing entropy"
+  )
+  expect_identical(which(is.na(result$cell_data$entropy_before)), 1L)
+  expect_identical(which(is.na(result$cell_data$entropy_after)), 2L)
+  expect_equal(sum(result$cluster_summary$n_cells), ncol(fixture$seu) - 2L)
+  expect_equal(result$repeat_summary$cell_correlation, 1)
+})
+
+
 test_that("entropy_recompute_check validates its main arguments", {
   skip_if_not_installed("Seurat")
   fixture <- make_recompute_fixture()

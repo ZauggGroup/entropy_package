@@ -6,8 +6,11 @@
 #' correction is requested, neighbours still come from the original data. Only
 #' the raw counts supplied to the entropy estimator are thinned.
 #'
-#' Every neighbourhood includes the focal cell. `k` always means `k` cells in
+#' Every non-empty neighbourhood includes the focal cell. `k` means `k` cells in
 #' total: the focal cell plus `k - 1` other cells.
+#' A cell with an empty neighbourhood returns `NA` for every feature and for
+#' its mean entropy. A feature with no counts in a non-empty neighbourhood
+#' still returns zero.
 #'
 #' When the graph is computed here it is cached at
 #' `seu@misc$entropy_neighbors` and reused on the next call whose cells, `k`,
@@ -48,11 +51,11 @@
 #'   within groups rather than across them. For `neighbors_method = "auto"`,
 #'   neighbors are recomputed within each group so every cell gets exactly `k`
 #'   cells including itself from its own group. Groups with fewer than `k` cells
-#'   are too small to provide a complete neighbourhood; their cells are treated
-#'   as orphans and return entropy 0, with a warning. For a supplied list or `Neighbor`
+#'   are too small to provide a complete neighbourhood; entropy is `NA` for
+#'   every feature in those cells. For a supplied list or `Neighbor`
 #'   object, the provided graph is pruned to within-group neighbors instead.
 #'   Cells with `NA` in the column, or with no within-group neighbors, return
-#'   entropy 0. If pruning leaves a non-empty entry with fewer than `k`
+#'   `NA` entropy. If pruning leaves a non-empty entry with fewer than `k`
 #'   neighbours, the call errors rather than comparing unequal neighbourhood
 #'   sizes. For a global supplied graph, omit `neighbors` so the automatic path
 #'   rebuilds `k` neighbours independently within each group. If `NULL`
@@ -706,7 +709,7 @@ run_entropy <- function(
 
         if (g_n < k) {
           futile.logger::flog.warn(
-            "Group '%s' has %d cells (< k = %d); too small for a %d-cell neighbourhood. These cells get entropy 0.",
+            "Group '%s' has %d cells (< k = %d); too small for a %d-cell neighbourhood. These cells get NA entropy.",
             g, g_n, k, k
           )
           for (cell in g_cells) neighbors[[cell]] <- integer(0)
@@ -732,10 +735,8 @@ run_entropy <- function(
       neighbors_method <- "custom"
 
       avg_nn <- mean(lengths(neighbors))
-      n_zero <- sum(lengths(neighbors) == 0)
       futile.logger::flog.info(
-        "Within-group neighbors: mean %.1f per cell; %d cells with 0 neighbors.",
-        avg_nn, n_zero
+        "Within-group neighbors: mean %.1f per cell.", avg_nn
       )
     }
 
@@ -783,8 +784,8 @@ run_entropy <- function(
     neighbors_method <- "custom"
 
     futile.logger::flog.info(
-      "Using user-provided neighbors (%s): %d cells per neighbourhood including self, %d cells with 0.",
-      restrict_method, k, sum(lengths(neighbors) == 0L)
+      "Using user-provided neighbors (%s): %d cells per non-empty neighbourhood including self.",
+      restrict_method, k
     )
   }
 
@@ -828,12 +829,19 @@ run_entropy <- function(
     .entropy_nn_check_restricted(neighbors, all_cells, k)
 
     futile.logger::flog.info(
-      "Within-group filtering: mean neighbors %.1f -> %.1f; %d cells now with 0 neighbors.",
-      mean(n_before), mean(n_after), sum(n_after == 0)
+      "Within-group filtering: mean neighbors %.1f -> %.1f.",
+      mean(n_before), mean(n_after)
     )
   }
 
   ###################### NN finish
+  empty_neighborhood <- lengths(neighbors) == 0L
+  if (any(empty_neighborhood)) {
+    futile.logger::flog.info(
+      "%d cells have empty neighbourhoods. Their entropy is set to NA.",
+      sum(empty_neighborhood)
+    )
+  }
 
 
   if (depth_correct) {
@@ -911,7 +919,8 @@ run_entropy <- function(
       block_dir = block_dir, cells = cell_names, genes = scored_features,
       block_genes = block_genes, k = k, assay = assay, mode = mode,
       reduction = reduction, dims = dims, restrict_by = restrict_by,
-      depth_correct = depth_correct, target_depth = depth_target
+      depth_correct = depth_correct, target_depth = depth_target,
+      empty_columns = which(empty_neighborhood)
     )
     entropy_sums <- stats::setNames(numeric(n_cells), cell_names)
     if (depth_correct) {

@@ -61,6 +61,7 @@ with the original detected-gene count, and all remaining variation. The
 detected-gene count, neighbour graph, and gene panel are fixed before the
 sweep. The uncorrected score is included as `q = 1`, so correction is
 recommended only when a tested quantile has the largest weighted objective.
+Cells with missing entropy scores are excluded from the fits.
 }
 \details{
 The retention weight `w` controls how much retained variation is valued

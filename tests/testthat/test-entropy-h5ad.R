@@ -61,6 +61,50 @@ test_that("run_entropy_h5ad restricts automatic neighbors within celltype", {
 })
 
 
+test_that("Seurat and h5ad agree on empty neighbourhoods and true zeros", {
+  skip_if_h5ad_unavailable()
+  skip_if_not_installed("Seurat")
+  cells <- paste0("cell", seq_len(15L))
+  genes <- c("expressed", "zero")
+  mat <- Matrix::Matrix(
+    rbind(expressed = rep(1:3, 5), zero = 0), sparse = TRUE,
+    dimnames = list(genes, cells)
+  )
+  embedding <- cbind(PC_1 = seq_along(cells), PC_2 = seq_along(cells)^2)
+  rownames(embedding) <- cells
+  obs <- data.frame(group = c(rep("large", 12L), "small", "small", NA),
+                    row.names = cells)
+  seu <- Seurat::CreateSeuratObject(counts = mat, meta.data = obs)
+  seu[["pca"]] <- SeuratObject::CreateDimReducObject(
+    embeddings = embedding, key = "PC_", assay = "RNA"
+  )
+  path <- tempfile(fileext = ".h5ad")
+  anndataR::write_h5ad(anndataR::AnnData(
+    X = Matrix::t(mat), obs = obs, var = data.frame(row.names = genes),
+    obsm = list(X_pca = unname(embedding))
+  ), path)
+
+  for (mode in c("counts", "binary")) {
+    seurat_output <- tempfile(fileext = ".rds")
+    h5ad_output <- tempfile(fileext = ".rds")
+    seurat <- run_entropy(
+      seu, assay = "RNA", reduction = "pca", dims = 2, k = 12L, mode = mode,
+      restrict_by = "group", add_assay = FALSE, output_path = seurat_output
+    )
+    h5ad <- run_entropy_h5ad(
+      path, dims = 2, k = 12L, mode = mode, restrict_by = "group",
+      output_path = h5ad_output
+    )
+    expect_identical(which(is.na(h5ad$Entropy_mean)), 13:15)
+    expect_equal(seurat[[1L]], h5ad$Entropy_mean)
+    score <- readRDS(h5ad_output)
+    expect_identical(readRDS(seurat_output), score)
+    expect_true(all(score["zero", 1:12] == 0))
+    expect_true(all(is.na(score[, 13:15])))
+  }
+})
+
+
 test_that("run_entropy_h5ad chunked computation matches unchunked computation", {
   skip_if_h5ad_unavailable()
   path <- test_path("fixtures", "pbmc_synth_small.h5ad")

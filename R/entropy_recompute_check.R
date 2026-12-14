@@ -24,7 +24,9 @@
 #'
 #' @param seu A Seurat object, or an `entropy_diagnostic` object when
 #'   `expression_seu` is supplied.
-#' @param entropy Original finite per-cell entropy vector in Seurat cell order.
+#' @param entropy Original numeric per-cell entropy vector in Seurat cell order.
+#'   Cells missing an entropy score in either run are excluded from paired
+#'   comparisons and retained in the per-cell output.
 #'   It is read from the diagnostic when `seu` is an `entropy_diagnostic`.
 #' @param group Metadata column defining clusters. It is read from the
 #'   diagnostic when possible.
@@ -149,8 +151,8 @@ entropy_recompute_check <- function(
   }
   cell_names <- colnames(seu)
   if (!is.numeric(entropy) || length(entropy) != length(cell_names) ||
-      any(!is.finite(entropy))) {
-    stop("`entropy` must contain one finite numeric value per Seurat cell.",
+      any(is.infinite(entropy) | is.nan(entropy))) {
+    stop("`entropy` must contain one finite numeric value or NA per Seurat cell.",
          call. = FALSE)
   }
   entropy <- as.numeric(entropy)
@@ -376,9 +378,20 @@ entropy_recompute_check <- function(
     )
     entropy_before <- entropy[retained]
     entropy_after <- recomputed[retained]
-    if (anyNA(entropy_after)) {
+    if (!all(retained %in% names(recomputed))) {
       stop("The recomputed entropy vector did not contain every retained cell.",
            call. = FALSE)
+    }
+    if (any(is.infinite(entropy_after) | is.nan(entropy_after))) {
+      stop("The recomputed entropy vector contains infinite or NaN scores.",
+           call. = FALSE)
+    }
+    n_missing <- sum(is.na(entropy_before) | is.na(entropy_after))
+    if (n_missing) {
+      record_warning(sprintf(
+        "Repeat %d excluded %d cells with missing entropy from paired comparisons.",
+        repeat_id, n_missing
+      ))
     }
     repeat_groups <- group_values[retained]
     comparison <- .entropy_recompute_comparison(
@@ -536,6 +549,13 @@ print.entropy_recompute <- function(x, ...) {
 .entropy_recompute_comparison <- function(
     entropy_before, entropy_after, groups, repeat_id, top_fraction,
     delta_comparable = TRUE) {
+  paired <- is.finite(entropy_before) & is.finite(entropy_after)
+  if (!any(paired)) {
+    stop("No retained cells have finite entropy in both runs.", call. = FALSE)
+  }
+  entropy_before <- entropy_before[paired]
+  entropy_after <- entropy_after[paired]
+  groups <- groups[paired]
   levels <- unique(as.character(groups))
   before <- vapply(levels, function(level) {
     stats::median(entropy_before[groups == level])

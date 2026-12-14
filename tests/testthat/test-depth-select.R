@@ -26,6 +26,25 @@ make_depth_select_fixture <- function() {
 }
 
 
+test_that("depth frontier fits every quantile on the same scored cells", {
+  detected <- 1:6
+  runs <- list(
+    list(q = 1, target_depth = 20L, n_cells_corrected = 0L,
+         score = c(1, 1, 3, 2, NA, 99)),
+    list(q = 0.8, target_depth = 15L, n_cells_corrected = 2L,
+         score = c(1, 2, 2, 3, 99, NA))
+  )
+  complete <- lapply(runs, function(run) {
+    run$score <- run$score[1:4]
+    run
+  })
+  expect_equal(
+    .entropy_depth_frontier(runs, detected, 1.5),
+    .entropy_depth_frontier(complete, detected[1:4], 1.5)
+  )
+})
+
+
 depth_select_mock <- function(seu, profile = c("correct", "refuse")) {
   profile <- match.arg(profile)
   counts <- SeuratObject::GetAssayData(seu, assay = "RNA", layer = "counts")

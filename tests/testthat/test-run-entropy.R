@@ -220,9 +220,11 @@ test_that("depth corrected assay stores corrected entropy only", {
     result, assay = "RNA_entropy", layer = "counts"
   )
 
-  expect_identical(
+  # Sparse and dense column means may round differently at machine precision.
+  expect_equal(
     unname(Matrix::colMeans(stored)),
-    unname(result$entropy_mean_RNA_depth_corrected)
+    unname(result$entropy_mean_RNA_depth_corrected),
+    tolerance = 1e-14
   )
   expect_false(identical(
     unname(Matrix::colMeans(stored)), unname(result$entropy_mean_RNA)
@@ -339,7 +341,7 @@ test_that("restrict_by keeps neighbors within group", {
   expect_true(all(g[a_cells[nn[, -1]]] == "A"))
 })
 
-test_that("restrict_by orphans groups smaller than k (entropy 0)", {
+test_that("restrict_by gives groups smaller than k NA features and means", {
   skip_if_not_installed("Seurat")
   library(Seurat)
   data("pbmc_small")
@@ -349,11 +351,17 @@ test_that("restrict_by orphans groups smaller than k (entropy 0)", {
   grp[1:5] <- "tiny"            # 5 cells, < k = 11 -> must be skipped
   pbmc_small$grp <- grp
 
-  r <- run_entropy(pbmc_small, assay = "RNA", mode = "counts",
-                   k = 11, restrict_by = "grp", add_assay = FALSE)
-
   tiny_cells <- colnames(pbmc_small)[1:5]
-  expect_true(all(r[tiny_cells, 1] == 0))   # orphaned cells -> entropy 0
+  for (mode in c("counts", "binary")) {
+    r <- suppressWarnings(run_entropy(
+      pbmc_small, assay = "RNA", mode = mode, features = rownames(pbmc_small)[1:10],
+      k = 11, restrict_by = "grp", add_assay = TRUE, meta_name = "test_entropy"
+    ))
+    scores <- SeuratObject::LayerData(r[["RNA_entropy"]], layer = "counts")
+    expect_true(all(is.na(scores[, tiny_cells])))
+    expect_true(all(is.finite(scores[, setdiff(colnames(r), tiny_cells)])))
+    expect_identical(unname(which(is.na(r$test_entropy))), 1:5)
+  }
 })
 
 
@@ -482,7 +490,7 @@ test_that("an explicitly all-empty neighbour list is allowed", {
     neighbors = nn, add_assay = FALSE
   )
 
-  expect_true(all(result[[1L]] == 0))
+  expect_identical(unname(result[[1L]]), rep(NA_real_, ncol(pbmc_small)))
 })
 
 
